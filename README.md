@@ -10,7 +10,7 @@
 
 - **Check:** one click, and every plugin gets a color.
 - **Turn off:** uncheck the plugins you don't need and save the set as a profile.
-- **Fix:** the add-in brings back missing icons of old plugins and settles conflicts between plugins that share the same libraries.
+- **Fix:** the add-in brings back missing icons of old plugins and helps avoid conflicts between plugins that share the same libraries.
 - **Protect:** if a red plugin fails while Grasshopper opens, Revit keeps running. Use the **Grasshopper Profile** button for this.
 - **After a crash:** if the suspect can be identified, the add-in names it and offers to turn it off.
 
@@ -45,7 +45,7 @@ Something wrong? Write in [Issues](../../issues). [Detailed guide](docs/GUIDE.md
 
 - **Проверка:** одно нажатие, и у каждого плагина свой цвет.
 - **Отключение:** снимите флажки с ненужных плагинов и сохраните набор как профиль.
-- **Исправление:** надстройка возвращает пропавшие иконки старых плагинов и устраняет конфликты плагинов с общими библиотеками.
+- **Исправление:** надстройка возвращает пропавшие иконки старых плагинов и помогает избежать конфликтов между плагинами с общими библиотеками.
 - **Защита:** если красный плагин даст ошибку при открытии Grasshopper, Revit продолжит работать. Для этого открывайте кнопкой **«Grasshopper Профиль»**.
 - **После вылета:** если виновника можно определить, надстройка назовёт его и предложит отключить.
 
