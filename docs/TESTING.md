@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File .\tests\run-tests.ps1
 
 ## Проверка в Revit
 
-Делает владелец. Перед проверкой закрыть Revit и установить сборку через `install.ps1`.
+Перед проверкой закрыть Revit и установить сборку через `install.ps1`.
 
 **Сначала (Revit 2024 и 2027, Rhino 8):**
 1. Rhino не запущен, один раз нажать «Grasshopper Профиль» — Grasshopper открывается сам.

@@ -18,7 +18,8 @@ Rhino.Inside.Revit runs inside the Revit process, which ties Rhino and Grasshopp
 | --- | --- |
 | Rhino 7 | .NET Framework 4.8 |
 | Rhino 8.0 – 8.19 | .NET 7 |
-| Rhino 8.20+ | .NET 8 |
+| Rhino 8.20 – 8.35 | .NET 8 |
+| Rhino 8.36+ | .NET 10 |
 | Rhino 9 | .NET 10 |
 
 *.NET Framework 4.8 is optional for Rhino 8-9
@@ -84,7 +85,7 @@ The buttons **Plugin Manager** and **Grasshopper Profile** appear on the Rhino.I
 
 ![Plugin Manager: plugins](docs/screenshot-plugins.png)
 
-For developers: [docs/PROJECT.md](docs/PROJECT.md) (in Russian).
+For developers: [docs/NOTES.md](docs/NOTES.md) (in Russian).
 
 ## Русский
 
@@ -104,7 +105,8 @@ Rhino.Inside.Revit запускается внутри процесса Revit, �
 | --- | --- |
 | Rhino 7 | .NET Framework 4.8 |
 | Rhino 8.0 – 8.19 | .NET 7 |
-| Rhino 8.20+ | .NET 8 |
+| Rhino 8.20 – 8.35 | .NET 8 |
+| Rhino 8.36+ | .NET 10 |
 | Rhino 9 | .NET 10 |
 
 *.NET Framework 4.8 для Rhino 8-9 опционально
@@ -152,15 +154,15 @@ Revit 2025.5+, 2026.5+ и 2027 работают на .NET 10.
 
 | Revit | Revit Runtime | Rhino в Rhino.Inside | Rhino Runtime (отдельный запуск) | Архив релиза | Проверено |
 |---|---|---|---|---|---|
-| 2021 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2021` | ✔ Rhino 7, 8 |
-| 2022 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2022` | ✔ Rhino 7, 8 |
-| 2023 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2023` | проверяется |
-| 2024 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2024` | ✔ Rhino 7, 8 |
-| 2025.0–2025.4 | .NET 8 | 8 | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2025.0-2025.4` | не проверено |
-| 2025.5 и новее | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+); 9 — .NET 10 | `R_2025.5+` | ✔ Rhino 8 |
-| 2026.0–2026.4 | .NET 8 | 8 | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+) | `R_2026.0-2026.4` | не проверено |
-| 2026.5 и новее | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+); 9 — .NET 10 | `R_2026.5+` | проверяется |
-| 2027 | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20+); 9 — .NET 10 | `R_2027` | ✔ Rhino 8 |
+| 2021 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2021` | ✔ Rhino 7, 8 |
+| 2022 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2022` | ✔ Rhino 7, 8 |
+| 2023 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2023` | проверяется |
+| 2024 | .NET Framework 4.8 | 7, 8 | 7 — .NET Framework 4.8; 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2024` | ✔ Rhino 7, 8 |
+| 2025.0–2025.4 | .NET 8 | 8 | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2025.0-2025.4` | не проверено |
+| 2025.5 и новее | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+); 9 — .NET 10 | `R_2025.5+` | ✔ Rhino 8 |
+| 2026.0–2026.4 | .NET 8 | 8 | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+) | `R_2026.0-2026.4` | не проверено |
+| 2026.5 и новее | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+); 9 — .NET 10 | `R_2026.5+` | проверяется |
+| 2027 | .NET 10 | 8 (8.32 и новее), 9 (должен работать, но не проверен) | 8 — .NET 7 (8.0–8.19), .NET 8 (8.20–8.35), .NET 10 (8.36+); 9 — .NET 10 | `R_2027` | ✔ Rhino 8 |
 
 Внутри Revit Rhino и плагины Grasshopper всегда работают на **Revit Runtime**. Столбец **Rhino Runtime** показывает, на чём работает тот же Rhino, запущенный отдельно: если они различаются, плагин может работать в Rhino и не работать в Revit. Rhino 8 можно переключить на .NET Framework 4.8 командой `SetDotNetRuntime`; Rhino 9 по умолчанию работает на .NET 10. Какие версии Rhino доступны в Rhino.Inside при каждом Revit Runtime, определяет сам Rhino.Inside.
 
@@ -196,7 +198,7 @@ Revit 2025.5+, 2026.5+ и 2027 работают на .NET 10.
 
 ## Сборка из исходников
 
-Разработчикам: правила и состояние проекта — [docs/PROJECT.md](docs/PROJECT.md), логические тесты — [docs/TESTING.md](docs/TESTING.md).
+Разработчикам: технические заметки — [docs/NOTES.md](docs/NOTES.md), логические тесты — [docs/TESTING.md](docs/TESTING.md).
 
 1. Установите **.NET 10 SDK** (Windows x64): https://dotnet.microsoft.com/download/dotnet/10.0. Проверка: `dotnet --version` должен начинаться с `10.`.
 2. Закройте Revit и выполните в папке проекта:
