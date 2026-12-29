@@ -116,7 +116,9 @@ namespace RIR_PluginManager
                     if (facts.AsmName == null) continue;
                     Register(owners, facts, g, isGha: false);
 
-                    if (!IsFrameworkAssembly(facts.AsmName) &&
+                    // На .NET Framework (группа A) сборки со строгим именем разных версий загружаются рядом
+                    // (журнал Revit: System.Collections.Immutable 1.2.3.0 и 7.0.0.0 в одном процессе) — не предупреждать.
+                    if (!IsFrameworkAssembly(facts.AsmName) && !(ctx.NetFramework && facts.StrongNamed) &&
                         loaded.TryGetValue(facts.AsmName, out var lv) && facts.AsmVersion > lv)
                     {
                         issues.Add(new Issue
@@ -144,6 +146,8 @@ namespace RIR_PluginManager
             // уже загруженную, если она не старше запрошенной. Поэтому риск есть только у плагина,
             // которому нужна БОЛЕЕ НОВАЯ версия, чем у кого-то ещё (или чем уже загружена в Revit).
             // Замечание пишется только этому плагину и только про его собственную сборку.
+            // Плагин → другие плагины, о которых уже написано «установлен ещё раз» (по имени сборки)
+            var duplicateOf = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var kv in owners)
             {
                 if (IsFrameworkAssembly(kv.Key)) continue;          // системные сборки .NET берутся из самого рантайма
@@ -161,6 +165,8 @@ namespace RIR_PluginManager
                     // Этот же плагин установлен второй раз (одна и та же .gha в двух местах)
                     if (mine.Any(e => e.isGha) && others.Any(e => e.isGha))
                     {
+                        if (!duplicateOf.TryGetValue(g.Key, out var seen)) duplicateOf[g.Key] = seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var e in others.Where(e => e.isGha)) seen.Add(e.ownerKey);
                         result[g.Key].Add(new Issue
                         {
                             Level = IssueLevel.Warning,
@@ -203,6 +209,32 @@ namespace RIR_PluginManager
                     });
                 }
             }
+
+            // Тот же плагин в другом месте по имени файла .gha (без учёта регистра): имя сборки между выпусками
+            // бывает другим (Elk → Elk.GHComponents, файл Elk2.gha тот же). Подпапки сред одного пакета — не дубли.
+            var byFile = new Dictionary<string, List<PluginGroup>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var g in groups)
+                foreach (var f in g.Files.Where(f => f.EndsWith(".gha", StringComparison.OrdinalIgnoreCase) && !IsInactiveTargetFolder(f))
+                                         .Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!byFile.TryGetValue(f, out var list)) byFile[f] = list = new List<PluginGroup>();
+                    list.Add(g);
+                }
+            foreach (var kv in byFile.Where(kv => kv.Value.Count > 1).OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+                foreach (var g in kv.Value)
+                {
+                    duplicateOf.TryGetValue(g.Key, out var seen);
+                    var others = kv.Value.Where(o => o != g && (seen == null || !seen.Contains(o.Key))).ToList();
+                    if (others.Count == 0) continue;
+                    if (seen == null) duplicateOf[g.Key] = seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var o in others) seen.Add(o.Key);
+                    result[g.Key].Add(new Issue
+                    {
+                        Level = IssueLevel.Warning,
+                        Text = L.T("{0}: этот плагин установлен ещё раз ({1})", "{0}: this plugin is installed once more ({1})")
+                               .Replace("{0}", kv.Key).Replace("{1}", string.Join(", ", others.Select(o => o.Name).Distinct()))
+                    });
+                }
 
             return result;
         }
@@ -428,23 +460,26 @@ namespace RIR_PluginManager
 
         internal static IEnumerable<string> GroupDlls(PluginGroup g)
         {
-            if (g.Folder == null || !Directory.Exists(g.Folder)) return Array.Empty<string>();
+            // Пункт без сборок (только пользовательские объекты) библиотек в процесс не загружает
+            // У пакета — только папка активной версии: другие версии Rhino не грузит
+            var folder = g.VersionFolder ?? g.Folder;
+            if (folder == null || g.Files.Count == 0 || !Directory.Exists(folder)) return Array.Empty<string>();
             try
             {
                 // Папки с собственным .exe — это отдельные программы (например, локальный сервер, который
                 // плагин запускает отдельным процессом). Их библиотеки в процесс Revit не загружаются.
                 var exeDirs = new HashSet<string>(
-                    FileUtil.EnumerateFiles(g.Folder, "*.exe")
+                    FileUtil.EnumerateFiles(folder, "*.exe")
                             .Select(f => Path.GetDirectoryName(f))
                             .Where(d => Directory.GetFiles(d, "*.gha").Length == 0 && Directory.GetFiles(d, "*.rhp").Length == 0),
                     StringComparer.OrdinalIgnoreCase);
                 bool InExeFolder(string f)
                 {
-                    for (var d = Path.GetDirectoryName(f); d != null && d.Length >= g.Folder.Length; d = Path.GetDirectoryName(d))
+                    for (var d = Path.GetDirectoryName(f); d != null && d.Length >= folder.Length; d = Path.GetDirectoryName(d))
                         if (exeDirs.Contains(d)) return true;
                     return false;
                 }
-                return FileUtil.EnumerateFiles(g.Folder, "*.dll")
+                return FileUtil.EnumerateFiles(folder, "*.dll")
                                .Where(f => !IsInactiveTargetFolder(f) && !InExeFolder(f))
                                .ToList();
             }

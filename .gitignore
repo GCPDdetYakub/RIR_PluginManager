@@ -1,0 +1,21 @@
+# Сборка
+bin/
+obj/
+release/
+
+# Visual Studio и MSBuild
+.vs/
+*.user
+*.binlog
+
+# Сборки Autodesk и McNeel, чужие плагины
+RevitAPI*.dll
+RhinoCommon.dll
+Grasshopper.dll
+*.gha
+*.ghpy
+*.ghuser
+
+# Файлы, отключённые надстройкой, и логи
+*.off
+*.log

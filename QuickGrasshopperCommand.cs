@@ -5,11 +5,14 @@ using Autodesk.Revit.UI;
 
 namespace RIR_PluginManager
 {
-    // Повторяет рабочий путь «Применить → Grasshopper» без окна:
-    // применяет сохранённый профиль и открывает GH через PostCommand.
+    // Кнопка «Grasshopper Профиль»: повторяет «Применить и открыть Grasshopper» без окна —
+    // применяет профиль по умолчанию (или профиль, применённый в окне в этом сеансе) и открывает GH через PostCommand.
     [Transaction(TransactionMode.Manual)]
     public class QuickGrasshopperCommand : IExternalCommand
     {
+        /// Подпись действий этой кнопки в логе.
+        static string Who => L.T("Grasshopper Профиль", "Grasshopper Profile");
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             var uiapp = commandData.Application;
@@ -26,64 +29,61 @@ namespace RIR_PluginManager
                         CrashMarker.EnabledSuspects(profile.Disabled), s => present.Contains(s.Key)));
                     if (suspects.Count > 0)
                     {
+                        int n = suspects.Count;
                         var td = new TaskDialog("RIR_PluginManager")
                         {
-                            MainInstruction = L.T("На этих плагинах Revit уже падал при загрузке или открытии Grasshopper",
-                                                  "Revit has already crashed on these plugins while Grasshopper was loading or opening"),
-                            MainContent = CrashMarker.List(suspects),
+                            MainInstruction = CrashMarker.SuspectsTitle(n),
+                            MainContent = CrashMarker.SuspectsText(suspects) + "\n\n" + CrashMarker.SuspectsQuestion(n),
                             CommonButtons = TaskDialogCommonButtons.Cancel
                         };
-                        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, L.T("Отключить их и запустить Grasshopper", "Disable them and start Grasshopper"),
-                            L.T($"Они будут отключены в профиле «{profile.Name}».", $"They will be disabled in profile \"{profile.Name}\"."));
-                        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, L.T("Запустить как есть", "Start as is"));
+                        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, L.T("Отключить и продолжить", "Disable and continue"),
+                            n == 1 ? L.T($"Плагин будет отключён в профиле «{profile.Name}».", $"The plugin will be disabled in profile \"{profile.Name}\".")
+                                   : L.T($"Плагины будут отключены в профиле «{profile.Name}».", $"The plugins will be disabled in profile \"{profile.Name}\"."));
+                        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, L.T("Продолжить как есть", "Continue as is"));
                         var answer = td.Show();
                         if (answer == TaskDialogResult.CommandLink1)
                         {
-                            foreach (var s in suspects) profile.Disabled.Add(s.Key);
-                            PluginStore.SaveProfile(profile);
-                            PluginStore.Log(L.T("Quick: отключены плагины, на которых падал Revit: ", "Quick: disabled plugins on which Revit crashed: ") + CrashMarker.List(suspects));
+                            foreach (var s in suspects) { profile.Disabled.Add(s.Key); profile.ObjectsOff.Add(s.Key); }
+                            PluginStore.SaveDisabled(profile.Name, profile.Disabled, profile.ObjectsOff);
+                            PluginStore.Log(Who + L.T(": отключены плагины, на которых падал Revit: ", ": disabled plugins on which Revit crashed: ") + CrashMarker.List(suspects));
                         }
                         else if (answer != TaskDialogResult.CommandLink2) return Result.Cancelled;
                     }
 
-                    var errors = PluginStore.Apply(profile, out int moved);
-                    PluginStore.Log(L.T($"Quick: профиль «{profile.Name}» применён, отключено файлов: {moved}", $"Quick: profile \"{profile.Name}\" applied, files disabled: {moved}"));
-                    SharedLibPreloader.Run(L.T("кнопка Grasshopper (профиль)", "Grasshopper (profile) button"));
-                    foreach (var e in errors) PluginStore.Log("Quick: " + e);
+                    if (Session.RhinoMajor == 0)
+                    {
+                        // Версия Rhino не определена: профиль не применяется наугад, его применит запуск Rhino (RhinoStartup)
+                        PluginStore.Log(L.T($"{Who}: версия Rhino не определена ({Session.RhinoSource}) — профиль будет применён при запуске Rhino",
+                                            $"{Who}: Rhino version not detected ({Session.RhinoSource}) — the profile will be applied when Rhino starts"));
+                    }
+                    else
+                    {
+                        // Повторное нажатие с тем же профилем: файлы уже отключены, ничего не делается и в лог не пишется
+                        var errors = PluginStore.Apply(profile, Who, false, out _, out bool skipped);
+                        if (!skipped) SharedLibPreloader.Run(L.T("кнопка Grasshopper Профиль", "Grasshopper Profile button"));
+                        foreach (var e in errors) PluginStore.Log(Who + ": " + e);
+                    }
                 }
 
-                var gh = RevitCommandId.LookupCommandId(App.CmdGrasshopper);
+                var gh = RirCommands.Find(RirCommands.Grasshopper);
                 if (gh == null)
                 {
                     TaskDialog.Show("RIR_PluginManager", L.T("Не найдена команда Grasshopper в Rhino.Inside.", "The Grasshopper command of Rhino.Inside was not found."));
                     return Result.Failed;
                 }
 
-                if (!uiapp.CanPostCommand(gh))
+                // Rhino не запущен — сначала Start, Grasshopper откроется сам после загрузки Rhino (с первого нажатия)
+                if (!RirLaunch.Post(uiapp, gh, "Grasshopper"))
                 {
-                    var start = RevitCommandId.LookupCommandId(App.CmdStart);
-                    if (start != null && uiapp.CanPostCommand(start))
-                    {
-                        uiapp.PostCommand(start);
-                        TaskDialog.Show("RIR_PluginManager",
-                            L.T("Rhino.Inside запускается. После загрузки нажмите «Grasshopper (профиль)» ещё раз.",
-                                "Rhino.Inside is starting. When it has loaded, click \"Grasshopper (profile)\" again."));
-                    }
-                    else
-                    {
-                        TaskDialog.Show("RIR_PluginManager",
-                            L.T("Команда Grasshopper сейчас недоступна. Нажмите Start на вкладке Rhino.Inside и повторите.",
-                                "The Grasshopper command is not available now. Click Start on the Rhino.Inside tab and try again."));
-                    }
-                    return Result.Succeeded;
+                    TaskDialog.Show("RIR_PluginManager",
+                        L.T("Команда Grasshopper сейчас недоступна. Нажмите Start на вкладке Rhino.Inside и повторите.",
+                            "The Grasshopper command is not available now. Click Start on the Rhino.Inside tab and try again."));
                 }
-
-                uiapp.PostCommand(gh);
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                PluginStore.Log("Quick error: " + ex);
+                PluginStore.Log(Who + L.T(": ошибка ", ": error ") + ex);
                 message = ex.Message;
                 return Result.Failed;
             }

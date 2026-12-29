@@ -8,17 +8,19 @@ namespace RIR_PluginManager
 {
     public class App : IExternalApplication
     {
-        // Имена вкладки и команд Rhino.Inside взяты из журнала Revit 2027 (RiR 1.35)
+        // Вкладка Rhino.Inside (сами её не создаём). Команды Rhino.Inside ищет RirCommands.
         public const string RirTab = "Rhino.Inside";
-        public const string CmdRhino = "CustomCtrl_%CustomCtrl_%Rhino.Inside%Rhinoceros%CommandRhino";
-        public const string CmdGrasshopper = "CustomCtrl_%CustomCtrl_%Rhino.Inside%Grasshopper%CommandGrasshopper";
-        public const string CmdStart = "CustomCtrl_%CustomCtrl_%Rhino.Inside%More%CommandStart";
+        static UIControlledApplication _uiApp;
+
+        /// Настройка IconFix при запуске Revit (изменение действует только после перезапуска).
+        public static bool IconFixAtStart { get; private set; } = true;
+        static bool _panelCreated;
 
         // Имя панели на ленте (на языке интерфейса; смена языка действует после перезапуска Revit)
         static string PanelName => L.T("Плагины GH", "GH Plugins");
 
         // Отключение нужно только на время, пока Grasshopper сканирует папки.
-        // Как только он загрузился, файлы можно вернуть: GH в Revit их уже не перечитает,
+        // Как только он загрузился, файлы можно вернуть (таймер CrashMarker, запасной путь — Idling): GH в Revit их уже не перечитает,
         // а отдельный Rhino снова будет видеть все плагины.
         static readonly Stopwatch _throttle = Stopwatch.StartNew();
         static DateTime? _ghSeenAt;
@@ -89,11 +91,12 @@ namespace RIR_PluginManager
         public Result OnStartup(UIControlledApplication application)
         {
             // 1. Если прошлая сессия упала, вернуть файлам исходные имена.
-            // 2. Восстановление иконок (только .NET 9+) ставится сразу, до запуска Rhino.
+            // 2. Восстановление иконок (группы B и C: .NET 8 и .NET 10) ставится сразу, до запуска Rhino.
             // 3. Профиль (он свой для каждой версии Rhino) применяется при запуске Rhino.
             try
             {
                 PluginStore.RevitVersion = application.ControlledApplication.VersionNumber;
+                try { PluginStore.RevitSubVersion = application.ControlledApplication.SubVersionNumber; } catch { }
                 // Язык интерфейса и журнала: выбор пользователя или язык Revit (до первой записи в журнал)
                 string revitLanguage = "";
                 try { revitLanguage = application.ControlledApplication.Language.ToString(); } catch { }
@@ -103,13 +106,14 @@ namespace RIR_PluginManager
                                 ", Revit " + application.ControlledApplication.VersionNumber +
                                 " (" + application.ControlledApplication.VersionBuild + "), " +
                                 Session.RuntimeText + " ====");
-                PluginStore.Log(L.T($"Язык: {(L.English ? "английский" : "русский")} (настройка: {L.Setting}, язык Revit: {revitLanguage})",
-                                    $"Language: {(L.English ? "English" : "Russian")} (setting: {L.Setting}, Revit language: {revitLanguage})"));
+                PluginStore.Log(L.T($"Язык: {(L.English ? "английский" : "русский")} ({(L.FromRevit ? "первый запуск, по языку Revit" : "выбор пользователя")}, язык Revit: {revitLanguage})",
+                                    $"Language: {(L.English ? "English" : "Russian")} ({(L.FromRevit ? "first start, from the Revit language" : "user choice")}, Revit language: {revitLanguage})"));
                 PluginStore.MigrateLegacy();
                 PluginStore.EnsureProfileFiles();
                 var errors = PluginStore.RecoverOnStartup();
                 foreach (var e in errors) PluginStore.Log("Startup: " + e);
-                var profile = PluginStore.LoadProfile();
+                var profile = PluginStore.LoadSettings();
+                IconFixAtStart = profile.IconFix;
 
                 if (Session.IsNetFramework)
                     PluginStore.Log(L.T("IconFix не требуется: .NET Framework", "IconFix not needed: .NET Framework"));
@@ -128,50 +132,80 @@ namespace RIR_PluginManager
             }
 
             application.Idling += OnIdling;
+            application.ApplicationClosing += OnClosing;
             AppDomain.CurrentDomain.FirstChanceException += OnFirstChance;
             AppDomain.CurrentDomain.UnhandledException += OnUnhandled;
 
-            // Кнопка: на вкладке Rhino.Inside, если она уже создана, иначе на вкладке «Надстройки».
-            RibbonPanel panel = null;
-            try { panel = application.CreateRibbonPanel(RirTab, PanelName); }
-            catch { panel = null; }
-            if (panel == null)
+            // Кнопки: на вкладке Rhino.Inside, если она уже создана. Если её ещё нет (Rhino.Inside загружается после нас),
+            // повторить после ApplicationInitialized; если и тогда нет (режим CompactTab) — на вкладке «Надстройки».
+            _uiApp = application;
+            if (!TryCreatePanel(true))
             {
-                try { panel = application.CreateRibbonPanel(PanelName); }
+                PluginStore.Log(L.T("Вкладки Rhino.Inside пока нет: панель будет создана после загрузки Revit", "The Rhino.Inside tab does not exist yet: the panel will be created after Revit has loaded"));
+                try { application.ControlledApplication.ApplicationInitialized += OnApplicationInitialized; }
                 catch (Exception ex)
                 {
-                    PluginStore.Log("Ribbon error: " + ex.Message);
-                    return Result.Succeeded;
+                    PluginStore.Log("ApplicationInitialized: " + ex.Message);
+                    TryCreatePanel(false);
                 }
             }
 
-            var data = new PushButtonData(
-                "RIR_PluginManager_Show",
-                "Plugin\nManager",
-                Assembly.GetExecutingAssembly().Location,
-                typeof(ShowManagerCommand).FullName)
-            {
-                ToolTip = L.T("Выбрать, какие плагины Grasshopper загружать в Rhino.Inside. Сделайте это до первого открытия Grasshopper в сессии.",
-                              "Choose which Grasshopper plugins load in Rhino.Inside. Do this before Grasshopper is opened for the first time in the session."),
-                LargeImage = IconFactory.Make(32),
-                Image = IconFactory.Make(16)
-            };
-            panel.AddItem(data);
-
-            var quick = new PushButtonData(
-                "RIR_PluginManager_QuickGH",
-                L.T("Grasshopper\n(профиль)", "Grasshopper\n(profile)"),
-                Assembly.GetExecutingAssembly().Location,
-                typeof(QuickGrasshopperCommand).FullName)
-            {
-                ToolTip = L.T("Применить сохранённый профиль плагинов и открыть Grasshopper. Если Rhino.Inside ещё не запущен, сначала запускает его.",
-                              "Apply the saved plugin profile and open Grasshopper. Starts Rhino.Inside first if it is not running yet."),
-                LargeImage = IconFactory.MakePlay(32),
-                Image = IconFactory.MakePlay(16)
-            };
-            panel.AddItem(quick);
-
             return Result.Succeeded;
+        }
+
+        static void OnApplicationInitialized(object sender, Autodesk.Revit.DB.Events.ApplicationInitializedEventArgs e)
+        {
+            try { _uiApp.ControlledApplication.ApplicationInitialized -= OnApplicationInitialized; } catch { }
+            if (!TryCreatePanel(true)) TryCreatePanel(false);
+        }
+
+        /// Создать панель надстройки: onRirTab — на вкладке Rhino.Inside (если её нет — false), иначе на вкладке «Надстройки».
+        static bool TryCreatePanel(bool onRirTab)
+        {
+            if (_panelCreated) return true;
+            RibbonPanel panel;
+            try { panel = onRirTab ? _uiApp.CreateRibbonPanel(RirTab, PanelName) : _uiApp.CreateRibbonPanel(PanelName); }
+            catch (Exception ex)
+            {
+                if (!onRirTab) PluginStore.Log("Ribbon error: " + ex.Message);
+                return false;
+            }
+            if (panel == null) return false;
+
+            try
+            {
+                var data = new PushButtonData(
+                    "RIR_PluginManager_Show",
+                    "Plugin\nManager",
+                    Assembly.GetExecutingAssembly().Location,
+                    typeof(ShowManagerCommand).FullName)
+                {
+                    ToolTip = L.T("Выбрать, какие плагины Grasshopper загружать в Rhino.Inside. Сделайте это до первого открытия Grasshopper в сессии.",
+                                  "Choose which Grasshopper plugins load in Rhino.Inside. Do this before Grasshopper is opened for the first time in the session."),
+                    LargeImage = IconFactory.MakePuzzle(32),
+                    Image = IconFactory.MakePuzzle(16)
+                };
+                panel.AddItem(data);
+
+                var quick = new PushButtonData(
+                    "RIR_PluginManager_QuickGH",
+                    L.T("Grasshopper\nПрофиль", "Grasshopper\nProfile"),
+                    Assembly.GetExecutingAssembly().Location,
+                    typeof(QuickGrasshopperCommand).FullName)
+                {
+                    ToolTip = L.T("Применить профиль плагинов по умолчанию и открыть Grasshopper. Если Rhino.Inside ещё не запущен, сначала запускает его.",
+                                  "Apply the default plugin profile and open Grasshopper. Starts Rhino.Inside first if it is not running yet."),
+                    LargeImage = IconFactory.MakePuzzlePlay(32),
+                    Image = IconFactory.MakePuzzlePlay(16)
+                };
+                panel.AddItem(quick);
+            }
+            catch (Exception ex) { PluginStore.Log("Ribbon error: " + ex.Message); }
+
+            _panelCreated = true;
+            PluginStore.Log(L.T($"Панель «{PanelName}» создана на вкладке {(onRirTab ? RirTab : "«Надстройки»")}",
+                                $"Panel \"{PanelName}\" created on the {(onRirTab ? RirTab : "Add-Ins")} tab"));
+            return true;
         }
 
         static void OnIdling(object sender, IdlingEventArgs e)
@@ -195,11 +229,9 @@ namespace RIR_PluginManager
 
                 _ghSeenAt = null;
                 CrashMarker.MarkLoaded();
-                if (!PluginStore.HasDisabledFiles) return;
-                var errors = PluginStore.RestoreOwn();
-                PluginStore.Log(L.T($"Grasshopper загружен, файлам возвращены имена (ошибок: {errors.Count})", $"Grasshopper loaded, file names restored (errors: {errors.Count})"));
-                if (IconFix.Active) PluginStore.Log(IconFix.Summary());
-                foreach (var err in errors) PluginStore.Log("AutoRestore: " + err);
+                // Запасной путь: обычно имена уже вернул таймер маркера падения (CrashMarker.OnLoadTimer)
+                if (PluginStore.RestoreNames(L.T("Grasshopper загружен, простой Revit", "Grasshopper loaded, Revit idle")) && IconFix.Active)
+                    PluginStore.Log(IconFix.Summary());
             }
             catch (Exception ex)
             {
@@ -292,18 +324,14 @@ namespace RIR_PluginManager
             catch (Exception ex) { PluginStore.Log(L.T("Сообщение о падении: ", "Crash message: ") + ex.Message); }
         }
 
+        /// Приходит раньше закрытия надстроек: с Rhino 8 оно может остановиться на Rhino.Inside, и OnShutdown не вызывается.
+        static void OnClosing(object sender, ApplicationClosingEventArgs e) =>
+            PluginStore.CloseSession(L.T("закрытие Revit (ApplicationClosing)", "Revit closing (ApplicationClosing)"));
+
         public Result OnShutdown(UIControlledApplication application)
         {
-            CrashMarker.EndSession();
-            if (IconFix.Active) PluginStore.Log(IconFix.Summary() + L.T(" (за сессию)", " (per session)"));
-            try
-            {
-                foreach (var e in PluginStore.RestoreOwn()) PluginStore.Log("Shutdown: " + e);
-            }
-            catch (Exception ex)
-            {
-                PluginStore.Log("Shutdown error: " + ex);
-            }
+            // Запасной путь: обычно всё уже сделано на ApplicationClosing
+            PluginStore.CloseSession(L.T("закрытие Revit (OnShutdown)", "Revit closing (OnShutdown)"));
             return Result.Succeeded;
         }
     }

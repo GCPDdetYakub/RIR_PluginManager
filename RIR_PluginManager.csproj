@@ -25,12 +25,16 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <AssemblyName>RIR_PluginManager</AssemblyName>
-    <Version>1.20.0</Version>
+    <Version>1.22.0</Version>
     <RootNamespace>RIR_PluginManager</RootNamespace>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Промежуточные файлы отдельно для каждой версии Revit, чтобы сборки не мешали друг другу -->
     <IntermediateOutputPath>obj\$(Configuration)\Revit$(RevitVersion)-net$(RevitDotNet)\</IntermediateOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- В DLL не попадает полный путь папки сборки (путь к .pdb) -->
+    <PathMap>$(MSBuildProjectDirectory)=/_/RIR_PluginManager</PathMap>
+    <!-- Логические тесты — отдельный проект, в надстройку не входят -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
     <!-- Копировать DLL пакетов NuGet рядом с надстройкой -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277;NU1510</MSBuildWarningsAsMessages>
@@ -46,6 +50,11 @@
       <HintPath>$(RevitDir)\RevitAPIUI.dll</HintPath>
       <Private>false</Private>
     </Reference>
+  </ItemGroup>
+
+  <!-- Шрифты окна (SIL OFL): встраиваются в сборку как ресурсы WPF, лицензии — Fonts\*-OFL.txt -->
+  <ItemGroup>
+    <Resource Include="Fonts\*.ttf" />
   </ItemGroup>
 
   <!-- .NET 8 / .NET 10: перехват ResourceManager.GetObject для восстановления иконок -->

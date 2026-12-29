@@ -10,6 +10,9 @@ namespace RIR_PluginManager
     public static class RhinoStartup
     {
         static bool _done;
+
+        /// Настройка «Новейшие общие библиотеки» в момент запуска Rhino; null — Rhino в этом сеансе ещё не запускался.
+        public static bool? PreloadAtStart { get; private set; }
         static readonly object _lock = new object();
 
         public static void Arm()
@@ -18,7 +21,7 @@ namespace RIR_PluginManager
                 .FirstOrDefault(a => { try { return a.GetName().Name == "RhinoCommon"; } catch { return false; } });
             if (rc != null)
             {
-                Run(rc.GetName().Version, L.T("Rhino уже загружен", "Rhino already loaded"));
+                Run(rc, L.T("Rhino уже загружен", "Rhino already loaded"));
                 return;
             }
             AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
@@ -32,7 +35,7 @@ namespace RIR_PluginManager
                 var name = args.LoadedAssembly.GetName();
                 if (!string.Equals(name.Name, "RhinoCommon", StringComparison.OrdinalIgnoreCase)) return;
                 AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad;
-                Run(name.Version, L.T("запуск Rhino", "Rhino start"));
+                Run(args.LoadedAssembly, L.T("запуск Rhino", "Rhino start"));
             }
             catch (Exception ex)
             {
@@ -40,7 +43,7 @@ namespace RIR_PluginManager
             }
         }
 
-        static void Run(Version rhinoCommon, string reason)
+        static void Run(Assembly rhinoCommon, string reason)
         {
             lock (_lock)
             {
@@ -50,8 +53,12 @@ namespace RIR_PluginManager
 
             try
             {
-                Session.SetRhinoFromRhinoCommon(rhinoCommon);
+                Session.SetRhinoFromRhinoCommon(rhinoCommon.GetName().Version);
+#if NETFRAMEWORK
+                if (Session.RhinoMajor == 7) IronPythonResolver.Enable(rhinoCommon);
+#endif
                 PluginStore.Log($"{reason}: {Session.Describe()}");
+                try { PreloadAtStart = PluginStore.LoadSettings().PreloadShared; } catch { PreloadAtStart = true; }
 
                 if (PluginStore.GrasshopperPluginsLoaded()) return;
 
@@ -60,13 +67,12 @@ namespace RIR_PluginManager
                 if (suspects.Count > 0)
                     PluginStore.Log(L.T("Внимание: включены плагины, на которых Revit уже падал при загрузке или открытии Grasshopper: ",
                                         "Warning: enabled plugins on which Revit already crashed while loading or opening Grasshopper: ") + CrashMarker.List(suspects));
-                if (profile.AutoApply)
-                {
-                    var errors = PluginStore.Apply(profile, out int moved);
-                    PluginStore.Log(L.T($"Профиль «{profile.Name}» применён автоматически при запуске Rhino, отключено файлов: {moved}",
-                                        $"Profile \"{profile.Name}\" applied automatically at Rhino start, files disabled: {moved}"));
-                    foreach (var e in errors) PluginStore.Log("AutoApply: " + e);
-                }
+                // Профиль применяется всегда (настройки autoapply с 1.21.0 нет): профиль по умолчанию
+                // или профиль, применённый в окне в этом сеансе Revit
+                // Уже применён в этом сеансе тем же содержимым (кнопка «Grasshopper Профиль», окно) — повторно не применяется и не пишется
+                var which = PluginStore.SessionProfileName != null ? L.T("выбран в окне", "chosen in the window") : L.T("по умолчанию", "default");
+                var errors = PluginStore.Apply(profile, L.T($"Запуск Rhino ({which})", $"Rhino start ({which})"), false, out _, out _);
+                foreach (var e in errors) PluginStore.Log("AutoApply: " + e);
 
                 SharedLibPreloader.Run(reason);
             }

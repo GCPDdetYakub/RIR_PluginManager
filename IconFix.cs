@@ -26,6 +26,16 @@ namespace RIR_PluginManager
         public static string Status { get; private set; } = L.T("не запускался", "not started");
 
         static int _restored, _failed;
+        // Каким путём пришёл восстановленный ресурс (ТР-16, этап 1: сколько иконок перестанет чиниться без Harmony):
+        // стандартный класс ресурсов (Properties.Resources), форма WinForms (ComponentResourceManager), прочие.
+        static int _standard, _forms, _other;
+        enum Kind { Standard, Form, Other }
+        static readonly ConcurrentDictionary<string, Kind> _kinds = new ConcurrentDictionary<string, Kind>();
+
+        /// Восстановлено ресурсов за сеанс.
+        public static int Restored => _restored;
+        /// Не удалось восстановить.
+        public static int Failed => _failed;
         static readonly ConcurrentDictionary<string, Recovered> _cache = new ConcurrentDictionary<string, Recovered>();
         static readonly FieldInfo MainAssemblyField =
             typeof(ResourceManager).GetField("MainAssembly", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -89,7 +99,73 @@ namespace RIR_PluginManager
         }
 
         public static string Summary() =>
-            L.T($"IconFix: восстановлено ресурсов {_restored}, не удалось {_failed}", $"IconFix: resources restored {_restored}, failed {_failed}");
+            L.T($"IconFix: восстановлено {_restored} (стандартный класс: {_standard}, формы: {_forms}, прочие: {_other}), не удалось {_failed}",
+                $"IconFix: restored {_restored} (standard class: {_standard}, forms: {_forms}, other: {_other}), failed {_failed}");
+
+        /// Путь, которым пришёл ресурс. Сгенерированный класс ресурсов (Properties.Resources в C#, My.Resources в VB)
+        /// ищется по устройству, а не по имени (имя класса часто не совпадает с BaseName: GroupDisplay.My.Resources.Resources
+        /// при BaseName GroupDisplay.Resources): в сборке есть тип со статическим полем типа ResourceManager и статическим
+        /// свойством ResourceManager, а геттер свойства создаёт его со строкой BaseName (читается из IL).
+        /// Только чтение метаданных и IL: GetValue не вызывается, статический конструктор плагина не запускается.
+        static Kind Classify(ResourceManager rm, Assembly asm, string baseName)
+        {
+            if (rm is System.ComponentModel.ComponentResourceManager) return Kind.Form;
+            if (rm.GetType() != typeof(ResourceManager)) return Kind.Other;
+            try { return StandardBaseNames(asm).Contains(baseName) ? Kind.Standard : Kind.Other; }
+            catch { return Kind.Other; }
+        }
+
+        static readonly ConcurrentDictionary<Assembly, System.Collections.Generic.HashSet<string>> _standardNames =
+            new ConcurrentDictionary<Assembly, System.Collections.Generic.HashSet<string>>();
+
+        /// BaseName всех сгенерированных классов ресурсов сборки (один раз на сборку).
+        internal static System.Collections.Generic.HashSet<string> StandardBaseNames(Assembly asm) =>
+            _standardNames.GetOrAdd(asm, a =>
+            {
+                var names = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                Type[] types;
+                try { types = a.GetTypes(); }
+                catch (ReflectionTypeLoadException ex) { types = ex.Types; }
+                catch { return names; }
+                const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                foreach (var t in types)
+                {
+                    if (t == null) continue;
+                    try
+                    {
+                        var prop = t.GetProperty("ResourceManager", Static);
+                        if (prop == null || prop.PropertyType != typeof(ResourceManager)) continue;
+                        bool hasField = false;
+                        foreach (var f in t.GetFields(Static))
+                            if (f.FieldType == typeof(ResourceManager)) { hasField = true; break; }
+                        if (!hasField) continue;
+                        var getter = prop.GetGetMethod(true);
+                        var il = getter?.GetMethodBody()?.GetILAsByteArray();
+                        foreach (var (op, operand, _) in IlReader.Walk(il))
+                            if (op == 0x72)                                               // ldstr
+                                try { names.Add(getter.Module.ResolveString(operand)); } catch { }
+                    }
+                    catch { }
+                }
+                return names;
+            });
+
+        static void Count(ResourceManager rm, Assembly asm, string baseName)
+        {
+            var key = asm.FullName + "|" + baseName;
+            bool first = false;
+            var kind = _kinds.GetOrAdd(key, _ => { first = true; return Classify(rm, asm, baseName); });
+            switch (kind)
+            {
+                case Kind.Standard: Interlocked.Increment(ref _standard); break;
+                case Kind.Form: Interlocked.Increment(ref _forms); break;
+                default: Interlocked.Increment(ref _other); break;
+            }
+            // Ресурс восстановлен (Count вызывается только после успешного восстановления)
+            if (first && kind != Kind.Standard)
+                PluginStore.Log(L.T($"IconFix: {asm.GetName().Name}, {baseName} — {(kind == Kind.Form ? "форма" : "прочие")}: после удаления Harmony не восстановится",
+                                    $"IconFix: {asm.GetName().Name}, {baseName} — {(kind == Kind.Form ? "form" : "other")}: will not be restored once Harmony is removed"));
+        }
 
         // Имена параметров Harmony: __exception, __instance, __args, __result
         static Exception Finalizer(Exception __exception, ResourceManager __instance, object[] __args, ref object __result)
@@ -127,7 +203,12 @@ namespace RIR_PluginManager
 
             var key = asm.FullName + "|" + baseName + "|" + name;
             var entry = _cache.GetOrAdd(key, _ => Decode(asm, baseName, name));
-            return entry?.Create();
+            var obj = entry?.Create();
+            if (obj != null)
+            {
+                try { Count(rm, asm, baseName); } catch { }
+            }
+            return obj;
         }
 
         static Recovered Decode(Assembly asm, string baseName, string name)
@@ -183,6 +264,8 @@ namespace RIR_PluginManager
     {
         public static bool Active => false;
         public static string Status => L.T("не требуется на .NET Framework", "not needed on .NET Framework");
+        public static int Restored => 0;
+        public static int Failed => 0;
         public static bool IsSupportedType(string resourceTypeName) => false;
         public static void Install() { }
         public static string Summary() => "";

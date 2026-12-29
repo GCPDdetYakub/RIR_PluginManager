@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Логические тесты без Revit и Rhino. Запуск: tests\run-tests.ps1 (см. docs\TESTING.md) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net48;net8.0-windows;net10.0-windows</TargetFrameworks>
+    <!-- Только ради сборок WPF и WinForms, на которые ссылается логика; окон тесты не открывают -->
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>RIR_PluginManager.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277;NU1510</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+
+  <!-- Логика надстройки: те же файлы, без изменений и копий -->
+  <ItemGroup>
+    <Compile Include="..\Compat.cs;..\CrashMarker.cs;..\DisabledJournal.cs;..\IconFix.cs;..\IronPythonResolver.cs;..\Lang.cs;..\ManagerModel.cs;..\PluginChecker.cs;..\PluginNames.cs;..\PluginStore.cs;..\RhinoStartup.cs;..\Session.cs;..\SharedLibPreloader.cs"
+             LinkBase="Addin" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Компилятор C#: тестовые плагины собираются кодом во время теста -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <PackageReference Include="Lib.Harmony" Version="2.*" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <NoWarn>$(NoWarn);SYSLIB5005</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <PackageReference Include="System.Formats.Nrbf" Version="9.0.*" />
+  </ItemGroup>
+
+</Project>

@@ -195,6 +195,8 @@ namespace RIR_PluginManager
                 int n = 0;
                 foreach (var f in files.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
+                    // Манифесты пакетов не трогаются никогда: без них менеджер пакетов Rhino удаляет папку пакета
+                    if (PluginStore.IsProtectedFile(f)) continue;
                     var off = f + OffSuffix;
                     bool mine = entries.Any(e => IsOwn(e) && Key(e.Path) == Key(f));
                     if (File.Exists(f))

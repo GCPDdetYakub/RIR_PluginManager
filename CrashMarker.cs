@@ -58,7 +58,12 @@ namespace RIR_PluginManager
         static Dictionary<string, string> _ghaByName;                         // для сборок, загруженных из памяти
         static readonly Dictionary<Assembly, string> _asmPlugin = new Dictionary<Assembly, string>();  // "" — не плагин
         static int _excCount;
-        // Отметка «loaded» по таймеру: окно Grasshopper создано и QuietAfterLoad не загружался ни один плагин
+        // Плагины, бросавшие исключения в этой сессии (файл, имя сборки) — без ограничения числа строк exc.
+        // Сеанс снимает подозрение с плагина, только если плагин загрузился и ни разу не бросил исключение (9.16).
+        static readonly HashSet<(string path, string name)> _excPlugins = new HashSet<(string, string)>();
+        static DateTime _lastPluginExcUtc;
+        // Отметка «loaded» по таймеру: окно Grasshopper создано и QuietAfterLoad не было ни загрузок плагинов,
+        // ни исключений в их коде (после исключения Revit может упасть через секунды — 9.15)
         static readonly TimeSpan QuietAfterLoad = TimeSpan.FromSeconds(5);
         static System.Threading.Timer _loadTimer;
         static DateTime _lastPluginLoadUtc;
@@ -253,6 +258,26 @@ namespace RIR_PluginManager
             return result;
         }
 
+        /// Ключи плагинов (групп) для записей «файл, имя сборки»: по пути файла, а для загруженных из памяти
+        /// (пустой путь, режим Grasshopper COFF) — по имени сборки среди файлов плагинов (Н4).
+        static HashSet<string> KeysOf(IEnumerable<(string path, string name)> entries)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> byName = null;
+            foreach (var (path, name) in entries)
+            {
+                var p = path;
+                if (string.IsNullOrEmpty(p))
+                {
+                    byName ??= _ghaByName ?? PluginStore.GhaByAssemblyName(_rhino);
+                    if (!byName.TryGetValue(name ?? "", out p)) continue;
+                }
+                var key = PluginStore.GroupOfFile(p, _rhino)?.key;
+                if (key != null) keys.Add(key);
+            }
+            return keys;
+        }
+
         /// Главный файл плагина Grasshopper: .gha (C#) или .ghpy (Python), в отличие от его библиотек .dll.
         static bool IsMainPluginFile(string path) =>
             path.EndsWith(".gha", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".ghpy", StringComparison.OrdinalIgnoreCase);
@@ -343,6 +368,7 @@ namespace RIR_PluginManager
                 {
                     lock (_lock)
                     {
+                        if (!_active) return;           // сеанс закончен, пока ждали: иначе файл сеанса появился бы снова
                         _loaded.Add((location, name));
                         _lastPluginLoadUtc = DateTime.UtcNow;
                         Append($"gha\t{Now()}\t{location}\t{name}");
@@ -403,7 +429,19 @@ namespace RIR_PluginManager
         /// Grasshopper загрузил плагины. Вызывается по таймеру (окно Grasshopper создано и плагины
         /// больше не загружаются) или из Idling — что наступит раньше. Idling приходит, только когда
         /// пользователь в окне Revit, поэтому без таймера отметка могла запаздывать на минуты.
-        public static void MarkLoaded() => MarkLoaded(L.T("простой Revit", "Revit idle"));
+        public static void MarkLoaded()
+        {
+            if (!_active || _loadedMarked || !Quiet()) return;      // те же 5 с тишины, что у таймера (9.15)
+            MarkLoaded(L.T("простой Revit", "Revit idle"));
+        }
+
+        /// QuietAfterLoad прошло и после последней загрузки плагина, и после последнего исключения в коде плагинов.
+        static bool Quiet()
+        {
+            DateTime last;
+            lock (_lock) last = _lastPluginExcUtc > _lastPluginLoadUtc ? _lastPluginExcUtc : _lastPluginLoadUtc;
+            return DateTime.UtcNow - last >= QuietAfterLoad;
+        }
 
         static void MarkLoaded(string source)
         {
@@ -418,6 +456,31 @@ namespace RIR_PluginManager
                 // даже если пользователь всё это время в окне Grasshopper и Idling не приходит.
             }
             PluginStore.Log(L.T($"Маркер падения: Grasshopper загружен ({source})", $"Crash marker: Grasshopper loaded ({source})"));
+            System.Threading.Tasks.Task.Run(LogInMemoryPlugins);
+        }
+
+        /// Плагины, загруженные из памяти (без пути к файлу): с каким плагином они сопоставлены по имени сборки (Н4).
+        static void LogInMemoryPlugins()
+        {
+            try
+            {
+                List<string> names;
+                lock (_lock) names = _loaded.Where(l => string.IsNullOrEmpty(l.path) && !string.IsNullOrEmpty(l.name))
+                                            .Select(l => l.name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (names.Count == 0) return;
+                var map = _ghaByName ??= PluginStore.GhaByAssemblyName(_rhino);
+                var found = new List<string>();
+                foreach (var n in names)
+                    if (map.TryGetValue(n, out var gha))
+                    {
+                        var key = PluginStore.GroupOfFile(gha, _rhino)?.key;
+                        if (key != null) found.Add($"{n} → {key}");
+                    }
+                if (found.Count > 0)
+                    PluginStore.Log(L.T("Маркер падения: плагины, загруженные из памяти (сопоставлены по имени сборки): ", "Crash marker: plugins loaded from memory (matched by assembly name): ") +
+                                    string.Join(", ", found));
+            }
+            catch { }
         }
 
         static void OnLoadTimer(object state)
@@ -430,9 +493,12 @@ namespace RIR_PluginManager
                     if (WatchDue) EndWatch();
                     return;
                 }
-                if (DateTime.UtcNow - _lastPluginLoadUtc < QuietAfterLoad) return;
+                if (!Quiet()) return;
                 if (_ghDocumentEditor == null || _ghDocumentEditor.GetValue(null) == null) return;   // окно ещё не создано
                 MarkLoaded(L.T("окно Grasshopper открыто", "Grasshopper window open"));
+                // Имена файлов — сразу, не дожидаясь Idling: пользователь может закрыть Revit прямо из окна Grasshopper
+                if (PluginStore.RestoreNames(L.T("Grasshopper загружен, окно Grasshopper открыто", "Grasshopper loaded, Grasshopper window open")) && IconFix.Active)
+                    PluginStore.Log(IconFix.Summary());
             }
             catch { }
         }
@@ -549,6 +615,8 @@ namespace RIR_PluginManager
             lock (_lock)
             {
                 if (!_active || _watchEnded) return;
+                _lastPluginExcUtc = DateTime.UtcNow;
+                _excPlugins.Add((path ?? "", name));
                 if (sig == _lastExcSig || _excCount >= MaxExcLines) return;
                 _excCount++;
                 _lastExcSig = sig;
@@ -587,18 +655,29 @@ namespace RIR_PluginManager
                     {
                         int before = suspects.Count;
                         // Плагин загрузился в этой сессии: по группе его файла (подозреваемым может быть
-                        // и библиотека плагина) или, для загруженных из памяти, по имени сборки.
-                        var keys = new HashSet<string>(_loaded.Where(l => !string.IsNullOrEmpty(l.path))
-                                                              .Select(l => PluginStore.GroupOfFile(l.path, _rhino)?.key)
-                                                              .Where(k => k != null), StringComparer.OrdinalIgnoreCase);
-                        suspects.RemoveAll(s => s.Rhino == _rhino && (keys.Contains(s.Key) || _loaded.Any(l =>
-                            (!string.IsNullOrEmpty(l.path) && string.Equals(l.path, s.File, StringComparison.OrdinalIgnoreCase)) ||
-                            (string.IsNullOrEmpty(l.path) && string.Equals(l.name, s.Assembly, StringComparison.OrdinalIgnoreCase)))));
+                        // и библиотека плагина) или, для загруженных из памяти, по имени сборки (Н4).
+                        var loadedKeys = KeysOf(_loaded);
+                        // Плагин бросал исключение в этой сессии — подозрение остаётся, даже если Revit не упал (9.16)
+                        var threw = _excPlugins.ToList();
+                        var threwKeys = KeysOf(threw);
+                        bool Threw(Suspect s) =>
+                            threwKeys.Contains(s.Key) || threw.Any(t =>
+                                (t.path.Length > 0 && string.Equals(t.path, s.File, StringComparison.OrdinalIgnoreCase)) ||
+                                string.Equals(t.name, s.Assembly, StringComparison.OrdinalIgnoreCase));
+                        bool Loaded(Suspect s) =>
+                            loadedKeys.Contains(s.Key) || _loaded.Any(l =>
+                                (!string.IsNullOrEmpty(l.path) && string.Equals(l.path, s.File, StringComparison.OrdinalIgnoreCase)) ||
+                                (string.IsNullOrEmpty(l.path) && string.Equals(l.name, s.Assembly, StringComparison.OrdinalIgnoreCase)));
+                        var kept = suspects.Where(s => s.Rhino == _rhino && Loaded(s) && Threw(s)).ToList();
+                        suspects.RemoveAll(s => s.Rhino == _rhino && Loaded(s) && !Threw(s));
                         if (suspects.Count != before)
                         {
                             WriteSuspects(suspects);
-                            PluginStore.Log(L.T($"Сняты подозрения в падении: {before - suspects.Count} (плагины загрузились без сбоя)", $"Crash suspicions cleared: {before - suspects.Count} (plugins loaded without a crash)"));
+                            PluginStore.Log(L.T($"Сняты подозрения в падении: {before - suspects.Count} (плагины загрузились без сбоя и без ошибок)", $"Crash suspicions cleared: {before - suspects.Count} (plugins loaded without a crash and without errors)"));
                         }
+                        if (kept.Count > 0)
+                            PluginStore.Log(L.T("Подозрения в падении остаются (в этом сеансе были ошибки в их коде): ", "Crash suspicions kept (their code threw errors in this session): ") +
+                                            string.Join(", ", kept.Select(s => s.Key)));
                     }
                 }
                 catch (Exception ex) { PluginStore.Log(L.T("Маркер падения: ", "Crash marker: ") + ex.Message); }
@@ -662,6 +741,21 @@ namespace RIR_PluginManager
         /// Текст для предупреждения: «WiresRenderer (падение 09.10.2026)».
         public static string List(IEnumerable<Suspect> suspects) =>
             string.Join(", ", suspects.Select(s => L.T($"{s.Name} (падение {s.WhenUtc.ToLocalTime():dd.MM.yyyy})", $"{s.Name} (crash {s.WhenUtc.ToLocalTime():yyyy-MM-dd})")));
+
+        // ---------- Тексты предупреждения «Revit уже падал» (окно и кнопка «Grasshopper Профиль») ----------
+
+        public static string SuspectsTitle(int count) => count == 1
+            ? L.T("На этом плагине Revit уже падал", "Revit has already crashed on this plugin")
+            : L.T("На этих плагинах Revit уже падал", "Revit has already crashed on these plugins");
+
+        public static string SuspectsText(IList<Suspect> suspects) =>
+            L.T("Revit падал при загрузке или открытии Grasshopper. ", "Revit crashed while Grasshopper was loading or opening. ") +
+            (suspects.Count == 1 ? L.T("Подозреваемый плагин: ", "Suspected plugin: ") : L.T("Подозреваемые плагины: ", "Suspected plugins: ")) +
+            List(suspects) + ".";
+
+        public static string SuspectsQuestion(int count) => count == 1
+            ? L.T("Отключить его и продолжить?", "Disable it and continue?")
+            : L.T("Отключить их и продолжить?", "Disable them and continue?");
 
         /// Сообщение о прошлом падении показано (или обработано).
         public static void ClearPending() => Pending = null;
