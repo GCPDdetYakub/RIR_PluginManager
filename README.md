@@ -10,6 +10,8 @@
 
 - **Check:** one click, and every plugin gets a color.
 - **Turn off:** uncheck the plugins you don't need and save the set as a profile.
+- **Fix:** the add-in brings back missing icons of old plugins and settles conflicts between plugins that share the same libraries.
+- **Protect:** if a red plugin fails while Grasshopper opens, Revit keeps running. Use the **Grasshopper Profile** button for this.
 - **After a crash:** if the suspect can be identified, the add-in names it and offers to turn it off.
 
 🔴 will not load · 🟠 possible problems · ⚪ for information · 🟢 no notes
@@ -33,7 +35,7 @@ For Revit 2025 and 2026 there are two archives: check your update number in Help
 
 Next time just click **Grasshopper Profile**. To change the set after Grasshopper has opened, restart Revit.
 
-The add-in doesn't repair plugins. Rhino plugins and Grasshopper 2 are not in the list.
+A red plugin itself may still not work: it needs a version from its author that suits your Revit. Rhino plugins and Grasshopper 2 are not in the list.
 
 Something wrong? Write in [Issues](../../issues). [Detailed guide](docs/GUIDE.md) (in Russian).
 
@@ -43,6 +45,8 @@ Something wrong? Write in [Issues](../../issues). [Detailed guide](docs/GUIDE.md
 
 - **Проверка:** одно нажатие, и у каждого плагина свой цвет.
 - **Отключение:** снимите флажки с ненужных плагинов и сохраните набор как профиль.
+- **Исправление:** надстройка возвращает пропавшие иконки старых плагинов и устраняет конфликты плагинов с общими библиотеками.
+- **Защита:** если красный плагин даст ошибку при открытии Grasshopper, Revit продолжит работать. Для этого открывайте кнопкой **«Grasshopper Профиль»**.
 - **После вылета:** если виновника можно определить, надстройка назовёт его и предложит отключить.
 
 🔴 не загрузится · 🟠 возможны проблемы · ⚪ к сведению · 🟢 замечаний нет
@@ -66,6 +70,6 @@ Something wrong? Write in [Issues](../../issues). [Detailed guide](docs/GUIDE.md
 
 В следующий раз достаточно кнопки **«Grasshopper Профиль»**. Чтобы сменить набор, когда Grasshopper уже открыт, перезапустите Revit.
 
-Надстройка не чинит плагины. Плагинов Rhino и Grasshopper 2 в списке нет.
+Сам красный плагин может так и не заработать: нужна его версия под ваш Revit от автора. Плагинов Rhino и Grasshopper 2 в списке нет.
 
 Что-то не так? Напишите в [Issues](../../issues). [Подробное руководство](docs/GUIDE.md).
