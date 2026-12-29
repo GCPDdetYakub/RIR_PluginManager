@@ -2,7 +2,7 @@
 
 ## Сборка
 
-Обычная сборка и установка описаны в `../README.md`. Без установленного Revit нужны только `RevitAPI.dll` и `RevitAPIUI.dll` в отдельной папке. RhinoCommon и Grasshopper не нужны: надстройка обращается к ним через reflection.
+Обычная сборка и установка описаны в `GUIDE.md`. Без установленного Revit нужны только `RevitAPI.dll` и `RevitAPIUI.dll` в отдельной папке. RhinoCommon и Grasshopper не нужны: надстройка обращается к ним через reflection.
 
 ```powershell
 dotnet build .\RIR_PluginManager.csproj -c Release -p:RevitVersion=2024 -p:RevitDotNet=48 -p:RevitDir="<папка с RevitAPI.dll>"
